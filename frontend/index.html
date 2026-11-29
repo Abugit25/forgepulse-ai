@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ForgePulse AI — Industrial Operations Copilot</title>
+  <style>
+    body { font-family: 'Segoe UI', Inter, sans-serif; background: #f1f5f9; color: #0f172a; margin: 0; padding: 24px; }
+    .container { max-width: 1120px; margin: auto; }
+    .top-bar { display: flex; justify-content: space-between; align-items: center; background: #0f172a; color: #fff; padding: 20px 24px; border-radius: 12px; margin-bottom: 24px; }
+    .top-bar h1 { margin: 0; font-size: 22px; }
+    .top-bar p { margin: 4px 0 0; font-size: 13px; color: #94a3b8; }
+    .filters button { margin-left: 8px; padding: 8px 14px; border: 1px solid #334155; background: #1e293b; color: #e2e8f0; cursor: pointer; border-radius: 6px; font-weight: 600; }
+    .filters button.active { background: #2563eb; border-color: #2563eb; color: #fff; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px; margin-bottom: 24px; }
+    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 18px; box-shadow: 0 1px 3px rgba(0,0,0,0.05); }
+    .card-header { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 10px; }
+    .badge { background: #e2e8f0; padding: 3px 8px; border-radius: 4px; font-weight: 600; }
+    .status.critical { color: #dc2626; font-weight: 700; }
+    .status.warning { color: #d97706; font-weight: 700; }
+    .status.healthy { color: #16a34a; font-weight: 700; }
+    .card h3 { margin: 4px 0; font-size: 16px; }
+    .card small { color: #64748b; display: block; margin-bottom: 14px; }
+    .ai-btn { width: 100%; padding: 9px; background: #2563eb; color: #fff; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; }
+    .ai-btn:hover { background: #1d4ed8; }
+    .diagnosis-panel { background: #eff6ff; border-left: 5px solid #2563eb; padding: 18px; border-radius: 8px; margin-bottom: 24px; display: none; }
+    .diagnosis-panel h2 { margin-top: 0; font-size: 18px; color: #1e3a8a; }
+    .alerts-box { background: #fff; padding: 20px; border-radius: 10px; border: 1px solid #e2e8f0; }
+    .alert-row { display: flex; justify-content: space-between; align-items: center; padding: 14px; border: 1px solid #e2e8f0; border-radius: 8px; margin-bottom: 10px; gap: 16px; }
+    .sub { font-size: 13px; color: #475569; margin-top: 5px; }
+    .ack-btn { padding: 8px 14px; border-radius: 6px; border: none; background: #0f172a; color: #fff; cursor: pointer; white-space: nowrap; font-weight: 600; }
+    .ack-btn:disabled { background: #16a34a; cursor: default; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header class="top-bar">
+      <div>
+        <h1>ForgePulse AI — Industrial Operations Copilot</h1>
+        <p>Real-Time OT/IT Predictive Maintenance & Grounded SOP Root-Cause Engine</p>
+      </div>
+      <div class="filters">
+        <button class="active" onclick="setSector('ALL', this)">All Plants</button>
+        <button onclick="setSector('Oil & Gas', this)">Oil & Gas</button>
+        <button onclick="setSector('Automotive', this)">Automotive</button>
+      </div>
+    </header>
+
+    <section class="grid" id="assets-grid"></section>
+
+    <section class="diagnosis-panel" id="diagnosis-panel">
+      <h2 id="diag-title"></h2>
+      <p><strong>Root Cause:</strong> <span id="diag-cause"></span></p>
+      <p><strong>Recommended Action:</strong> <span id="diag-action"></span></p>
+      <p><strong>Grounded SOP Source:</strong> <em id="diag-citation"></em> (Confidence: <span id="diag-conf"></span>%)</p>
+    </section>
+
+    <section class="alerts-box">
+      <h2 style="margin-top:0; font-size:18px;">Pre-Computed Shift Alerts (Human-in-the-Loop Queue)</h2>
+      <div id="alerts-list"></div>
+    </section>
+  </div>
+
+  <script>
+    const API = 'http://localhost:5000/api';
+    let allAssets = [];
+    let currentSector = 'ALL';
+
+    async function loadData() {
+      const [assetsRes, alertsRes] = await Promise.all([
+        fetch(`${API}/assets`),
+        fetch(`${API}/dashboard-summary`)
+      ]);
+      allAssets = await assetsRes.json();
+      const alerts = await alertsRes.json();
+      renderAssets();
+      renderAlerts(alerts);
+    }
+
+    function setSector(sector, btn) {
+      currentSector = sector;
+      document.querySelectorAll('.filters button').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      renderAssets();
+    }
+
+    function renderAssets() {
+      const grid = document.getElementById('assets-grid');
+      const filtered = currentSector === 'ALL' ? allAssets : allAssets.filter(a => a.sector === currentSector);
+      grid.innerHTML = filtered.map(a => `
+        <div class="card">
+          <div class="card-header">
+            <span class="badge">${a.sector}</span>
+            <span class="status ${a.status.toLowerCase()}">${a.status} (${a.riskScore}%)</span>
+          </div>
+          <h3>${a.name}</h3>
+          <small>${a.assetCode} • ${a.plantLocation}</small>
+          <button class="ai-btn" onclick="runDiagnosis('${a.assetCode}', this)">Run Live AI Diagnosis</button>
+        </div>
+      `).join('');
+    }
+
+    async function runDiagnosis(code, btn) {
+      btn.disabled = true;
+      btn.innerText = 'Analyzing Telemetry + SOPs...';
+      const res = await fetch(`${API}/assets/${code}/diagnose`, { method: 'POST' });
+      const data = await res.json();
+      document.getElementById('diag-title').innerText = `Live AI Root-Cause Diagnosis: ${data.asset_code}`;
+      document.getElementById('diag-cause').innerText = data.root_cause;
+      document.getElementById('diag-action').innerText = data.recommended_action;
+      document.getElementById('diag-citation').innerText = data.citation;
+      document.getElementById('diag-conf').innerText = Math.round(data.confidence * 100);
+      document.getElementById('diagnosis-panel').style.display = 'block';
+      btn.disabled = false;
+      btn.innerText = 'Run Live AI Diagnosis';
+    }
+
+    function renderAlerts(alerts) {
+      const list = document.getElementById('alerts-list');
+      list.innerHTML = alerts.map(al => `
+        <div class="alert-row">
+          <div>
+            <strong>[${al.severity}] ${al.assetName}:</strong> ${al.summary}
+            <div class="sub">Root Cause: ${al.rootCause} | Source: <em>${al.citation}</em></div>
+          </div>
+          <button class="ack-btn" ${al.acknowledged ? 'disabled' : ''} onclick="ackAlert('${al.id}', this)">
+            ${al.acknowledged ? 'Approved & Logged' : 'Approve Action'}
+          </button>
+        </div>
+      `).join('');
+    }
+
+    async function ackAlert(id, btn) {
+      await fetch(`${API}/alerts/${id}/acknowledge`, { method: 'POST' });
+      btn.disabled = true;
+      btn.innerText = 'Approved & Logged';
+    }
+
+    loadData();
+  </script>
+</body>
+</html>
